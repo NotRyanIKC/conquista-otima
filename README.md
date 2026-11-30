@@ -4,7 +4,7 @@
 
 Sistema full stack que aplica o **Teorema do Valor Marginal** (Charnov, 1976) a dados reais de conquistas de videogame. A partir do histórico de conquistas de um jogador, o sistema ajusta uma curva de ganho, encontra com **derivadas (SymPy)** o tempo ótimo de permanência em cada jogo e explica a decisão passo a passo.
 
-Projeto do 2º bimestre de **Resolução Diferencial de Problemas** (prof. Pedro Girotto), Ciência da Computação, CESUPA.
+Projeto do 2º bimestre de **Resolução Diferencial de Problemas**, Ciência da Computação, CESUPA.
 Equipe: **Ryan Iketani Cavalcanti** e **Victor de Pinho Sampaio**.
 
 ---
