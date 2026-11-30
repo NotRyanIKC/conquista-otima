@@ -23,6 +23,19 @@ function Tex({ children, bloco = false }) {
 }
 
 // ---------------- gráficos ----------------
+// Caixa do mouse: mostra só o instante t e os valores daquele ponto
+function CaixaGanho({ active, payload, metrica }) {
+  if (!active || !payload?.length) return null
+  const p = payload[0].payload
+  return (
+    <div style={{ background: '#151a2e', border: '1px solid #39406a', borderRadius: 8, padding: '8px 12px', fontSize: 14 }}>
+      <div>t = {fmtH(p.t)}</div>
+      {p.xp != null && <div style={{ color: '#4ade80' }}>dado real: {n(p.xp, metrica === 'xp' ? 0 : 0)} {unidade(metrica)}</div>}
+      {p.g != null && <div style={{ color: '#7c9cff' }}>modelo g(t): {n(p.g, 1)}</div>}
+    </div>
+  )
+}
+
 function GraficoGanho({ res, tau }) {
   const { curva, pontos, otimo } = res
   const tEst = otimo.t_recomendado
@@ -34,7 +47,12 @@ function GraficoGanho({ res, tau }) {
     { t: -tau, tang: 0 },
     { t: tFim, tang: Math.min(otimo.taxa_otima * (tFim + tau), yMax) },
   ]
-  const dados = [...curva.map((c) => ({ t: c.t, g: c.g })), ...tangente]
+  // Tudo num array só, ordenado por t, para a caixa do mouse mostrar valores do mesmo instante
+  const dados = [
+    ...curva.map((c) => ({ t: c.t, g: c.g })),
+    ...pontos.map((p) => ({ t: p.t, xp: p.xp })),
+    ...tangente,
+  ].sort((a, b) => a.t - b.t)
   return (
     <ResponsiveContainer width="100%" height={330}>
       <ComposedChart data={dados} margin={{ top: 10, right: 20, bottom: 25, left: 5 }}>
@@ -42,11 +60,11 @@ function GraficoGanho({ res, tau }) {
         <XAxis type="number" dataKey="t" domain={[-tau, tFim]} tickFormatter={(v) => `${n(v, 1)}h`} stroke="#9aa3c7"
           label={{ value: 'horas jogadas (t)', position: 'insideBottom', offset: -12, fill: '#9aa3c7' }} />
         <YAxis domain={[0, yMax]} stroke="#9aa3c7" tickFormatter={(v) => n(v, 0)} />
-        <Tooltip formatter={(v) => n(v, 2)} labelFormatter={(v) => `t = ${fmtH(v)}`} contentStyle={{ background: '#151a2e', border: '1px solid #39406a' }} />
+        <Tooltip content={<CaixaGanho metrica={res.metrica} />} />
         <Legend verticalAlign="top" height={30} />
-        <Line dataKey="g" name="modelo g(t)" stroke="#7c9cff" strokeWidth={2.5} dot={false} connectNulls />
-        <Line dataKey="tang" name="tangente a partir de (-τ, 0)" stroke="#ffb547" strokeDasharray="6 4" dot={false} connectNulls />
-        <Scatter data={pontos} dataKey="xp" name={`dados reais (${unidade(res.metrica)})`} fill="#4ade80" />
+        <Line dataKey="g" name="modelo g(t)" stroke="#7c9cff" strokeWidth={2.5} dot={false} connectNulls isAnimationActive={false} />
+        <Line dataKey="tang" name="tangente a partir de (-τ, 0)" stroke="#ffb547" strokeDasharray="6 4" dot={false} connectNulls isAnimationActive={false} />
+        <Scatter dataKey="xp" name={`dados reais (${unidade(res.metrica)})`} fill="#4ade80" isAnimationActive={false} />
         <ReferenceLine x={tEst} stroke="#ff5d8f" strokeDasharray="4 4" label={{ value: `t* = ${fmtH(tEst)}`, fill: '#ff5d8f', position: 'insideTopLeft' }} />
         <ReferenceLine x={0} stroke="#555c80" />
         <ReferenceDot x={tEst} y={gEst} r={6} fill="#ff5d8f" stroke="#fff" />
