@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Relatório: Conquista Ótima</title>
+<link rel="stylesheet" href="../frontend/node_modules/katex/dist/katex.min.css">
+<script src="../frontend/node_modules/katex/dist/katex.min.js"></script>
+<script src="../frontend/node_modules/katex/dist/contrib/auto-render.min.js"></script>
+<style>
+  @page { size: A4; margin: 2.2cm 2cm 2cm 2.5cm; }
+  body { font-family: 'Times New Roman', 'Liberation Serif', serif; font-size: 11.5pt; line-height: 1.45; color: #111; text-align: justify; }
+  h1 { font-size: 17pt; text-align: center; margin: 0 0 4px; }
+  h2 { font-size: 13pt; margin: 18px 0 6px; border-bottom: 1px solid #999; padding-bottom: 2px; }
+  h3 { font-size: 11.5pt; margin: 12px 0 4px; }
+  p { margin: 5px 0; }
+  .capa { text-align: center; margin-bottom: 14px; }
+  .capa .inst { font-size: 10.5pt; }
+  .capa .sub { font-style: italic; margin: 4px 0 10px; }
+  .resumo { border: 1px solid #bbb; padding: 8px 12px; font-size: 10.5pt; background: #f7f7f7; margin: 10px 0 6px; }
+  figure { margin: 10px auto; text-align: center; page-break-inside: avoid; }
+  figure img { max-width: 100%; }
+  figcaption { font-size: 9.8pt; color: #333; margin-top: 2px; }
+  table { border-collapse: collapse; width: 100%; font-size: 9.6pt; margin: 8px 0; page-break-inside: avoid; }
+  th, td { border: 1px solid #aaa; padding: 3px 5px; text-align: center; }
+  th { background: #eee; }
+  td:first-child { text-align: left; }
+  .eq { margin: 6px 0; }
+  ul, ol { margin: 4px 0 4px 18px; padding: 0; }
+  li { margin: 2px 0; }
+  .ref p { padding-left: 1.5em; text-indent: -1.5em; }
+  .quebra { page-break-before: always; }
+  .pos { color: #0a6b2a; font-weight: bold; } .neg { color: #9b1c1c; font-weight: bold; }
+</style>
+</head>
+<body>
+
+<div class="capa">
+  <div class="inst">Centro Universitário do Estado do Pará (CESUPA) · Curso de Ciência da Computação<br>
+  Disciplina: Resolução Diferencial de Problemas · Professor: Pedro Girotto</div>
+  <h1 style="margin-top:14px">Conquista Ótima: quanto tempo ficar num jogo antes de trocar</h1>
+  <div class="sub">O Teorema do Valor Marginal aplicado a dados reais de conquistas de videogame</div>
+  <div><b>Ryan Iketani Cavalcanti</b> e <b>Victor de Pinho Sampaio</b><br>Belém, novembro de 2026</div>
+</div>
+
+<div class="resumo"><b>Resumo.</b> Caçadores de conquistas precisam decidir quando abandonar um jogo cujas conquistas restantes ficaram difíceis e começar outro. Modelamos essa decisão com o Teorema do Valor Marginal (CHARNOV, 1976): o ganho acumulado é $g(t)=G(1-e^{-rt})$ e a função objetivo é a taxa média $T(t)=g(t)/(t+\tau)$, onde $\tau$ é o custo de trocar de jogo. Com SymPy obtivemos a condição de primeira ordem $r(t+\tau)=e^{rt}-1$, sua solução fechada pela função W de Lambert (ramo $W_{-1}$) e provamos que o ponto crítico é máximo, pois $T''(t^*)=g''(t^*)/(t^*+\tau)&lt;0$. O modelo foi ajustado a 316 conquistas reais de 10 jogos (R² médio de 0,90) e implementado num sistema full stack (FastAPI, SQLite e React). Em 8 dos 10 jogos os dados confirmam o retorno decrescente; nesses, sair no tempo ótimo teria aumentado a taxa real de conquistas por hora em até 67%. A validação também mostrou onde o modelo falha: medido em XP e em jogos de história, o ganho não é decrescente.</div>
+
+<h2>1. Contexto e referência científica</h2>
+<p>Em ecologia, o problema do <i>forrageamento ótimo</i> pergunta quanto tempo um animal deve ficar explorando uma mancha de alimento antes de gastar tempo viajando até outra. Charnov (1976) mostrou que, quando o ganho dentro da mancha cresce com retorno decrescente, a estratégia que maximiza a taxa média de ganho é <b>sair da mancha quando a taxa marginal de captura cai até a taxa média do ambiente</b>. Esse resultado ficou conhecido como Teorema do Valor Marginal (TVM).</p>
+<p>Pirolli e Card (1999) levaram o mesmo raciocínio para pessoas, na <i>Teoria do Forrageamento de Informação</i>: usuários navegando na web se comportam como forrageadores, abandonando uma fonte de informação quando o ganho marginal fica pequeno. Isso mostra que o TVM é aplicável a decisões humanas de alocação de tempo.</p>
+<p><b>Recorte deste trabalho:</b> tratamos cada jogo como uma "mancha" e cada conquista como "alimento". No início de um jogo as conquistas saem rápido (concluir capítulos, tutoriais); depois restam as difíceis, e o ganho por hora cai. Trocar de jogo custa tempo (escolher, baixar, aprender os controles), que corresponde ao tempo de viagem entre manchas. A pergunta é: <b>depois de quantas horas vale a pena trocar de jogo para maximizar conquistas por hora?</b></p>
+
+<h2>2. Persona e sua dor</h2>
+<p><b>Persona: Ryan, caçador de conquistas.</b> Joga em PC, Xbox, PlayStation e celular e acompanha tudo no <i>Your Gamer Profile</i> (YGP), site que agrega conquistas de várias plataformas e mantém um ranking de XP entre amigos. O perfil real que usamos como base registra 1.270 jogos, dos quais 548 foram abandonados e 222 completados.</p>
+<ul>
+  <li><b>Dor:</b> ele abandona muitos jogos, mas sem critério. Às vezes insiste horas num jogo que já parou de render conquistas; outras vezes larga cedo um jogo que ainda daria muitas. Não sabe quanto tempo "vale" um jogo.</li>
+  <li><b>Métricas de sucesso:</b> (i) aumentar a taxa de conquistas por hora; (ii) receber um tempo de troca claro e justificado para cada jogo; (iii) entender a recomendação sem saber cálculo.</li>
+  <li><b>Impacto esperado:</b> mais conquistas no mesmo tempo de jogo, logo mais posições no ranking, e menos horas gastas em jogos que já não rendem.</li>
+</ul>
+
+<h2>3. Dados reais</h2>
+<p>Coletamos em 29/11/2026, do perfil público do integrante Ryan no YGP, todas as conquistas de 10 jogos jogados entre setembro e novembro de 2026 (Steam, Xbox e Google Play Games): <b>316 conquistas</b>, cada uma com data, hora e XP, além do total de conquistas e de XP de cada jogo. Conferimos a integridade: a soma do XP coletado bate exatamente com o total exibido pelo site em todos os jogos. Os dados estão no repositório em <code>data/</code>.</p>
+<p><b>Reconstrução do tempo jogado.</b> O site informa quando cada conquista foi obtida, mas não as horas jogadas entre elas. Adotamos as hipóteses: (H1) a primeira conquista ocorre após 15 min de jogo; (H2) um intervalo entre conquistas consecutivas conta como jogo contínuo até 45 min; intervalos maiores indicam que o jogador parou, e contam só 45 min. Para os jogos em que o site informa o tempo total, a reconstrução ficou próxima nos jogos curtos (ex.: 1000xResist 6,7 h estimadas contra 5,7 h; Microsoft Bubble 1,9 h contra 2,1 h) e abaixo nos longos, pois o tempo jogado depois da última conquista não aparece nos dados. O limite de 45 min é ajustável no sistema.</p>
+
+<h2>4. Modelagem matemática</h2>
+<h3>4.1 Variáveis, parâmetros e hipóteses</h3>
+<ul>
+  <li><b>Variável de decisão:</b> $t$ = horas jogadas no jogo atual antes de trocar.</li>
+  <li><b>Parâmetros:</b> $G$ = total de conquistas do jogo (conhecido); $r$ = velocidade de obtenção, em h$^{-1}$ (estimada dos dados); $\tau$ = custo de troca em horas (hipótese do usuário; padrão 30 min).</li>
+  <li><b>H3 (retorno decrescente):</b> o ganho acumulado é $g(t)=G\,(1-e^{-rt})$, crescente e côncavo, com $g(0)=0$ e $g(t)\to G$.</li>
+  <li><b>H4:</b> o jogador vai repetir a decisão em muitos jogos parecidos, então maximizar a taxa de longo prazo equivale a maximizar a taxa de um ciclo "trocar e jogar".</li>
+</ul>
+<h3>4.2 Função objetivo e domínio</h3>
+<div class="eq">$$T(t)=\frac{g(t)}{t+\tau}=\frac{G\,(1-e^{-rt})}{t+\tau},\qquad t\in(0,H],$$</div>
+<p>em que $H$ são as horas disponíveis ($H=\infty$ se não houver limite). $T$ é medida em conquistas por hora e conta o tempo de troca, que não gera conquistas.</p>
+<h3>4.3 Primeira derivada e pontos críticos</h3>
+<p>Calculada com <code>sympy.diff</code> e simplificada:</p>
+<div class="eq">$$T'(t)=\frac{G\,e^{-rt}\,\big[r(t+\tau)-e^{rt}+1\big]}{(t+\tau)^2}.$$</div>
+<p>Como $G\,e^{-rt}&gt;0$ e $(t+\tau)^2&gt;0$, o sinal de $T'$ é o sinal de $h(t)=r(t+\tau)-e^{rt}+1$. Logo $T'(t)=0 \iff r(t+\tau)=e^{rt}-1$, que é equivalente a $g'(t)=g(t)/(t+\tau)$: <b>o ganho marginal iguala a taxa média</b>, exatamente o enunciado de Charnov.</p>
+<p><b>Unicidade.</b> $h(0)=r\tau&gt;0$, $h'(t)=r(1-e^{rt})&lt;0$ para $t&gt;0$ e $h(t)\to-\infty$. Então $h$ cruza o zero uma única vez: $T$ cresce em $(0,t^*)$ e decresce em $(t^*,\infty)$.</p>
+<p><b>Solução fechada.</b> Fazendo $u=rt$ e $a=1+r\tau$, a equação vira $e^{u}=u+a$, cuja solução é dada pela função W de Lambert:</p>
+<div class="eq">$$t^*=\frac{-W_{-1}\!\left(-e^{-(1+r\tau)}\right)-1-r\tau}{r}.$$</div>
+<p>Um detalhe importante encontrado no SymPy: <code>sympy.solve</code> devolve a solução com o ramo principal $W_0$, que resulta em $t&lt;0$ (fora do domínio). O ramo correto é $W_{-1}$. O resultado foi conferido contra um otimizador numérico (SciPy) nos testes automáticos.</p>
+<h3>4.4 Segunda derivada</h3>
+<p>Derivando $T'(t)=\dfrac{g'(t)(t+\tau)-g(t)}{(t+\tau)^2}$ e usando $g'(t^*)(t^*+\tau)=g(t^*)$, os termos se cancelam e sobra</p>
+<div class="eq">$$T''(t^*)=\frac{g''(t^*)}{t^*+\tau}=\frac{-G\,r^2e^{-rt^*}}{t^*+\tau}&lt;0,$$</div>
+<p>portanto $t^*$ é <b>máximo local</b>; pela análise de sinal de $T'$, é também <b>máximo global</b> em $t&gt;0$. O SymPy calcula $T''$ completo e o sistema mostra o valor numérico em cada análise.</p>
+<h3>4.5 Fronteira e sensibilidade</h3>
+<p><b>Fronteira:</b> se $t^*&gt;H$, como $T$ é crescente em $(0,H]$, o máximo no domínio é $t=H$ (jogar todas as horas disponíveis). Em $t\to0^+$, $T\to0$, então o extremo esquerdo nunca é ótimo.</p>
+<p><b>Sensibilidade:</b> derivando implicitamente $F(t,\tau)=r(t+\tau)-e^{rt}+1=0$:</p>
+<div class="eq">$$\frac{dt^*}{d\tau}=-\frac{F_\tau}{F_t}=\frac{1}{e^{rt^*}-1}&gt;0.$$</div>
+<p>Quanto maior o custo de troca, mais tempo vale ficar no jogo, a mesma previsão qualitativa do TVM para animais que viajam longas distâncias entre manchas. Note ainda que $G$ some da condição de primeira ordem: o tempo ótimo não depende do tamanho do jogo, só da velocidade $r$ e do custo $\tau$.</p>
+
+<h3>4.6 Estimação de $r$</h3>
+<p>Para cada jogo, $r$ é estimado por mínimos quadrados não lineares (<code>scipy.optimize.curve_fit</code>) entre $g(t)$ e o número acumulado de conquistas nos tempos reconstruídos, com $G$ fixo no total do jogo. Exemplo (ReStory: Chill Electronics Repairs, 40 de 50 conquistas): $r=0{,}1347\ \text{h}^{-1}$ (erro padrão 0,0017), R² = 0,99. Com $\tau=0{,}5$ h:
+$t^*=2{,}57$ h (2 h 34 min), $T(t^*)=4{,}77$ conquistas/h, $T''(t^*)=-0{,}209&lt;0$ e $dt^*/d\tau=2{,}42$.</p>
+
+<figure><img src="figuras/fig1_tangente_restory.png" style="width:82%"><figcaption>Figura 1. Construção gráfica do TVM no ReStory: o ótimo é o ponto onde a reta que sai de $(-\tau,0)$ tangencia $g(t)$. A inclinação dessa reta é a taxa ótima.</figcaption></figure>
+<figure><img src="figuras/fig2_taxa_restory.png" style="width:78%"><figcaption>Figura 2. Taxa média $T(t)$ do modelo e taxa real observada $g/(t+\tau)$; o máximo ocorre em $t^*=2{,}57$ h.</figcaption></figure>
+
+<h2>5. Sistema desenvolvido</h2>
+<p><b>Arquitetura.</b> Back end em Python com FastAPI; o módulo <code>modelo.py</code> contém toda a matemática em SymPy (as derivadas são <code>sp.diff</code>, a solução usa <code>sp.LambertW</code>) e o módulo <code>dados.py</code> faz a reconstrução do tempo, o ajuste de $r$ e a validação. Persistência em SQLite com três tabelas (jogos, conquistas e análises), com chaves estrangeiras e restrições (XP total positivo, nome único). Front end em React com gráficos (Recharts) e fórmulas renderizadas (KaTeX).</p>
+<p><b>Fluxo.</b> O usuário escolhe ou cadastra um jogo; o back end ajusta a curva, calcula $t^*$, verifica $T''(t^*)$, trata a fronteira, calcula a sensibilidade e salva a análise; o front exibe a recomendação, os gráficos, a validação e a seção obrigatória <b>"Como a solução foi escolhida"</b>, que mostra cada derivada gerada pelo SymPy com os números do jogo. Há também um simulador (parâmetros livres), cadastro manual, histórico de análises e importação/exportação em CSV.</p>
+<p><b>Robustez.</b> Entradas inválidas (parâmetros não positivos, datas fora do formato, menos de 3 conquistas, CSV malformado) retornam HTTP 422 com mensagem em português exibida na tela; conflitos retornam 409 e erros inesperados 500 com registro em <code>logs/app.log</code>, que também guarda cada análise. São 20 testes automáticos (pytest) cobrindo a matemática (Lambert W contra otimizador numérico, condição de 1ª ordem, sinal de $T''$, fronteira, sensibilidade), o ajuste e a API. Quando os dados de um jogo não confirmam o retorno decrescente, o sistema exibe um aviso.</p>
+<figure><img src="figuras/fig6_sistema.png" style="width:92%"><figcaption>Figura 3. Tela de análise do sistema (jogo ReStory): recomendação, gráfico de $g(t)$ com a tangente e gráfico de $T(t)$.</figcaption></figure>
+
+<h2>6. Resultados e validação com dados reais</h2>
+<p>A Tabela 1 resume os 10 jogos ($\tau=30$ min). A validação foi feita de três formas: (a) qualidade do ajuste (R²); (b) <b>previsão fora da amostra</b>: ajustamos $r$ só com as primeiras 60% das conquistas e medimos o erro ao prever as restantes; (c) <b>comparação com o que o jogador realmente fez</b>: usando os dados brutos, calculamos a taxa real de conquistas por hora que ele teve ao sair do jogo e a taxa real que teria tido se saísse em $t^*$ (contando as conquistas que de fato já tinha até aquele instante).</p>
+<table>
+<tr><th>Jogo</th><th>Obtidas / G</th><th>$r$ (h⁻¹)</th><th>R²</th><th>Erro fora da amostra</th><th>$t^*$ (h)</th><th>Tempo real (h)</th><th>Taxa real ao sair</th><th>Taxa real em $t^*$</th><th>Variação</th></tr>
+<tr><td>ReStory</td><td>40/50</td><td>0,135</td><td>0,99</td><td>3,8%</td><td>2,57</td><td>10,73</td><td>3,56</td><td>4,56</td><td class="pos">+28,2%</td></tr>
+<tr><td>Dead Ahead</td><td>12/12</td><td>0,556</td><td>0,97</td><td>5,9%</td><td>1,19</td><td>5,15</td><td>2,12</td><td>3,55</td><td class="pos">+66,9%</td></tr>
+<tr><td>Shift at Midnight</td><td>10/10</td><td>0,456</td><td>0,95</td><td>6,9%</td><td>1,33</td><td>4,67</td><td>1,94</td><td>2,18</td><td class="pos">+12,8%</td></tr>
+<tr><td>Microsoft Bubble</td><td>14/21</td><td>0,701</td><td>0,81</td><td>16,2%</td><td>1,05</td><td>1,85</td><td>5,96</td><td>6,46</td><td class="pos">+8,4%</td></tr>
+<tr><td>Kernel Hearts</td><td>11/44</td><td>0,088</td><td>0,95</td><td>9,6%</td><td>3,21</td><td>3,53</td><td>2,73</td><td>2,69</td><td>−1,3%</td></tr>
+<tr><td>Shinobi</td><td>25/29</td><td>0,145</td><td>0,94</td><td>13,6%</td><td>2,47</td><td>8,68</td><td>2,72</td><td>2,69</td><td>−1,0%</td></tr>
+<tr><td>Bladed Fury</td><td>12/13</td><td>0,363</td><td>0,86</td><td>24,9%</td><td>1,51</td><td>3,87</td><td>2,75</td><td>1,99</td><td class="neg">−27,5%</td></tr>
+<tr><td>Killer is Dead</td><td>6/48</td><td>0,058</td><td>0,94</td><td>10,7%</td><td>3,99</td><td>2,35</td><td>2,11</td><td>(saiu antes)</td><td>n/a</td></tr>
+<tr><td>1000xResist*</td><td>32/32</td><td>0,187</td><td>0,80</td><td>28,2%</td><td>2,16</td><td>6,68</td><td>4,45</td><td>2,26</td><td class="neg">−49,3%</td></tr>
+<tr><td>Amnesia*</td><td>12/18</td><td>0,168</td><td>0,83</td><td>28,3%</td><td>2,29</td><td>4,35</td><td>2,47</td><td>1,44</td><td class="neg">−42,0%</td></tr>
+</table>
+<p style="font-size:9.6pt">Taxas em conquistas por hora. *Jogos em que os dados não confirmam o retorno decrescente (a taxa real não caiu ao longo do jogo); o sistema emite aviso para eles.</p>
+<figure><img src="figuras/fig5_validacao.png" style="width:82%"><figcaption>Figura 4. Taxa real de conquistas por hora: o que o jogador fez contra o que teria obtido saindo em $t^*$.</figcaption></figure>
+
+<h3>6.1 Interpretação</h3>
+<ul>
+  <li><b>O modelo descreve bem os dados:</b> R² médio de 0,90 e, nos 8 jogos com retorno decrescente, erro de previsão fora da amostra entre 3,8% e 24,9%. Saber só o começo do jogo já permite prever razoavelmente o resto.</li>
+  <li><b>A recomendação funciona onde a hipótese vale:</b> nos 7 jogos com retorno decrescente em que o jogador ficou além de $t^*$, sair no ótimo teria aumentado a taxa real em 4 (até +66,9% no Dead Ahead e +28,2% no ReStory), empatado em 2 (Kernel Hearts e Shinobi, cerca de −1%) e piorado em 1 (Bladed Fury, −27,5%, um jogo com só 13 conquistas e conquistas de chefe concentradas no fim). A mediana foi de +8,4%.</li>
+  <li><b>Killer is Dead</b> é o caso inverso: o jogador pausou o jogo com 2,35 h, antes do ótimo de 3,99 h; o modelo indica que ainda valia continuar.</li>
+  <li><b>Onde o modelo falha (interpretação crítica):</b> nos jogos de história (1000xResist e Amnesia) as conquistas estão presas ao avanço dos capítulos e saem num ritmo quase constante, então não há retorno decrescente e sair cedo seria pior. Além disso, medindo o ganho em <b>XP</b> em vez de número de conquistas, a hipótese falha na maioria dos jogos: o YGP dá mais XP às conquistas raras, que são as últimas a sair, e a curva fica convexa no final (Figura 5). Por isso o sistema usa número de conquistas como métrica padrão e deixa XP como opção com aviso.</li>
+</ul>
+<figure><img src="figuras/fig3_xp_vs_conquistas.png" style="width:90%"><figcaption>Figura 5. No 1000xResist, medido em XP (direita), o ganho acelera no fim: a hipótese de retorno decrescente não vale para XP.</figcaption></figure>
+<figure><img src="figuras/fig4_sensibilidade.png" style="width:76%"><figcaption>Figura 6. Sensibilidade: $t^*$ cresce com o custo de troca $\tau$, como prevê $dt^*/d\tau=1/(e^{rt^*}-1)&gt;0$.</figcaption></figure>
+<p><b>Comparação com soluções de referência.</b> A solução analítica com $W_{-1}$ coincidiu com a busca numérica do SciPy (<code>minimize_scalar</code>) até a 4ª casa decimal em todos os testes, e o ponto de maior taxa observado nos dados brutos é mostrado no sistema como referência empírica.</p>
+
+<h2>7. Limitações e trabalhos futuros</h2>
+<ul>
+  <li><b>Tempo jogado estimado:</b> o tempo entre conquistas é reconstruído pelos horários; com a API de tempo de jogo das plataformas a estimativa seria exata.</li>
+  <li><b>Forma da curva:</b> a exponencial não representa jogos de história nem conquistas de "grind". Um trabalho futuro é classificar o jogo automaticamente e usar curvas sigmoides (logística) quando o ganho acelera antes de desacelerar.</li>
+  <li><b>$\tau$ é uma hipótese:</b> poderia ser estimado do histórico (tempo até a primeira conquista em cada jogo novo).</li>
+  <li><b>Um jogo por vez:</b> o modelo supõe que todos os jogos alternativos rendem a mesma taxa média. Uma extensão é comparar a taxa ótima de vários jogos e sugerir qual jogar em seguida.</li>
+  <li><b>Amostra:</b> 10 jogos de um único jogador; ampliar para mais jogadores (importação por CSV já suportada) daria uma validação estatística mais forte.</li>
+</ul>
+
+<h2>Referências</h2>
+<div class="ref">
+<p>CHARNOV, E. L. Optimal foraging, the marginal value theorem. <i>Theoretical Population Biology</i>, v. 9, n. 2, p. 129-136, 1976. DOI: 10.1016/0040-5809(76)90040-X.</p>
+<p>PIROLLI, P.; CARD, S. Information foraging. <i>Psychological Review</i>, v. 106, n. 4, p. 643-675, 1999. DOI: 10.1037/0033-295X.106.4.643.</p>
+<p>CORLESS, R. M. et al. On the Lambert W function. <i>Advances in Computational Mathematics</i>, v. 5, p. 329-359, 1996.</p>
+<p>MEURER, A. et al. SymPy: symbolic computing in Python. <i>PeerJ Computer Science</i>, v. 3, e103, 2017.</p>
+<p>YOUR GAMER PROFILE. Perfil público "Ranny". Disponível em: yourgamerprofile.com/Ranny. Acesso em: 29 nov. 2026.</p>
+</div>
+<p style="margin-top:10px;font-size:10pt"><b>Repositório:</b> github.com/NotRyanIKC/conquista-otima (código, dados, testes e script <code>experimentos/reproduzir.py</code>, que regenera todas as tabelas e figuras deste relatório).</p>
+
+<script>
+renderMathInElement(document.body, { delimiters: [ {left: '$$', right: '$$', display: true}, {left: '$', right: '$', display: false} ], throwOnError: false });
+</script>
+</body>
+</html>
