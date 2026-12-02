@@ -1,5 +1,6 @@
 """API do Conquista Ótima (FastAPI)."""
 import csv
+import math
 import io
 import logging
 import sqlite3
@@ -64,7 +65,7 @@ class Conquista(BaseModel):
 class NovoJogo(BaseModel):
     nome: str = Field(..., min_length=1, max_length=120)
     xp_total: int = Field(..., gt=0)
-    conquistas_total: Optional[int] = None
+    conquistas_total: Optional[int] = Field(None, gt=0)
     tempo_reportado: Optional[str] = None
     conquistas: List[Conquista] = Field(..., min_length=3)
 
@@ -81,6 +82,19 @@ class PedidoSimulacao(BaseModel):
     tau: float = Field(..., gt=0)
     G: float = Field(..., gt=0)
     horas_max: Optional[float] = Field(None, gt=0)
+
+
+def validar_jogo(nome, xp_total, conquistas_total, conquistas):
+    if not nome or len(nome) > 120:
+        raise dados.ErroDados("Nome deve ter entre 1 e 120 caracteres")
+    if xp_total <= 0 or any(x < 0 for _, x in conquistas):
+        raise dados.ErroDados("XP total deve ser positivo e XP individual não pode ser negativo")
+    if len(conquistas) < 3:
+        raise dados.ErroDados("São precisas pelo menos 3 conquistas")
+    if sum(x for _, x in conquistas) > xp_total:
+        raise dados.ErroDados("A soma do XP das conquistas passa do XP total do jogo")
+    if conquistas_total is not None and conquistas_total < len(conquistas):
+        raise dados.ErroDados("Total de conquistas menor que a quantidade registrada")
 
 
 # ---------- rotas ----------
@@ -109,9 +123,8 @@ def jogo(jogo_id: int):
 
 @app.post("/api/jogos", status_code=201)
 def criar_jogo(novo: NovoJogo):
-    conq = [(dados.ler_data(c.desbloqueado_em).strftime("%Y-%m-%d %H:%M"), c.xp) for c in novo.conquistas]
-    if sum(x for _, x in conq) > novo.xp_total:
-        raise dados.ErroDados("A soma do XP das conquistas passa do XP total do jogo")
+    conq = [(dados.ler_data(c.desbloqueado_em).strftime("%Y-%m-%d %H:%M:%S"), c.xp) for c in novo.conquistas]
+    validar_jogo(novo.nome.strip(), novo.xp_total, novo.conquistas_total, conq)
     jogo_id = db.salvar_jogo(novo.nome.strip(), novo.xp_total, novo.conquistas_total, novo.tempo_reportado, conq)
     log.info("Jogo criado: %s (%d conquistas)", novo.nome, len(conq))
     return {"id": jogo_id}
@@ -146,7 +159,7 @@ def analisar(jogo_id: int, pedido: PedidoAnalise):
 @app.post("/api/simular")
 def simular(p: PedidoSimulacao):
     otimo = modelo.otimizar(p.r, p.tau, p.G, p.horas_max)
-    return {"otimo": otimo, "curva": modelo.curva(p.r, p.tau, p.G, otimo["t_critico"] * 2.5)}
+    return {"otimo": otimo, "curva": modelo.curva(p.r, p.tau, p.G, math.ceil(otimo["t_critico"] * 2.5))}
 
 
 @app.get("/api/analises")
@@ -157,7 +170,7 @@ def analises():
 @app.get("/api/exportar")
 def exportar():
     buf = io.StringIO()
-    w = csv.DictWriter(buf, fieldnames=["jogo", "xp_total", "conquistas_total", "desbloqueado_em", "xp"])
+    w = csv.DictWriter(buf, fieldnames=["jogo", "xp_total", "conquistas_total", "tempo_reportado", "desbloqueado_em", "xp"])
     w.writeheader()
     w.writerows(db.exportar_tudo())
     buf.seek(0)
@@ -167,24 +180,38 @@ def exportar():
 
 @app.post("/api/importar", status_code=201)
 async def importar(arquivo: UploadFile = File(...)):
-    """CSV com colunas: jogo, xp_total, conquistas_total, desbloqueado_em, xp (o mesmo formato do exportar)."""
-    texto = (await arquivo.read()).decode("utf-8-sig")
+    """CSV com colunas: jogo, xp_total, conquistas_total, tempo_reportado, desbloqueado_em, xp (o mesmo formato do exportar).
+    conquistas_total e tempo_reportado são opcionais."""
     grupos = {}
     try:
-        for linha in csv.DictReader(io.StringIO(texto)):
-            g = grupos.setdefault(linha["jogo"], {"xp_total": int(linha["xp_total"]),
-                                                  "conquistas_total": int(linha.get("conquistas_total") or 0), "c": []})
-            g["c"].append((dados.ler_data(linha["desbloqueado_em"]).strftime("%Y-%m-%d %H:%M"), int(linha["xp"])))
-    except (KeyError, ValueError) as e:
-        raise dados.ErroDados(f"CSV fora do formato esperado: {e}")
+        texto = (await arquivo.read()).decode("utf-8-sig")
+        leitor = csv.DictReader(io.StringIO(texto), strict=True)
+        obrigatorias = {"jogo", "xp_total", "desbloqueado_em", "xp"}
+        if not obrigatorias.issubset(leitor.fieldnames or []):
+            raise ValueError("colunas obrigatórias ausentes")
+        for linha in leitor:
+            if None in linha or any(linha[k] is None for k in obrigatorias):
+                raise ValueError("linha incompleta ou com colunas extras")
+            nome = linha["jogo"].strip()
+            xp_total = int(linha["xp_total"])
+            total = int(linha["conquistas_total"]) if linha.get("conquistas_total") else None
+            g = grupos.setdefault(nome, {"xp_total": xp_total, "conquistas_total": total, "tempo": None, "c": []})
+            g["tempo"] = g["tempo"] or (linha.get("tempo_reportado") or "").strip() or None
+            if (g["xp_total"], g["conquistas_total"]) != (xp_total, total):
+                raise ValueError(f"totais inconsistentes para {nome}")
+            g["c"].append((dados.ler_data(linha["desbloqueado_em"]).strftime("%Y-%m-%d %H:%M:%S"), int(linha["xp"])))
+    except (KeyError, ValueError, TypeError, csv.Error) as e:
+        raise dados.ErroDados(f"CSV fora do formato esperado: {e}") from e
     if not grupos:
         raise dados.ErroDados("CSV vazio")
+    for nome, g in grupos.items():
+        validar_jogo(nome, g["xp_total"], g["conquistas_total"], g["c"])
     existentes = {j["nome"] for j in db.listar_jogos()}
     criados = []
     for nome, g in grupos.items():
         if nome in existentes:
             continue
-        db.salvar_jogo(nome, g["xp_total"], g["conquistas_total"], None, g["c"])
+        db.salvar_jogo(nome, g["xp_total"], g["conquistas_total"], g["tempo"], g["c"])
         criados.append(nome)
     log.info("Importados %d jogos", len(criados))
     return {"importados": criados, "ignorados_por_ja_existir": sorted(set(grupos) - set(criados))}

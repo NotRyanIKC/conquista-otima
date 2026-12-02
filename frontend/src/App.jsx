@@ -12,6 +12,8 @@ const fmtH = (h) => {
   return mm === 60 ? `${hh + 1}h 00min` : `${hh}h ${String(mm).padStart(2, '0')}min`
 }
 const n = (x, c = 2) => (x == null || !isFinite(x) ? '?' : Number(x).toLocaleString('pt-BR', { maximumFractionDigits: c, minimumFractionDigits: c }))
+// número no formato pt-BR dentro do KaTeX (vírgula decimal sem espaço extra)
+const nt = (x, c = 2) => n(x, c).replace(/,/g, '{,}')
 const unidade = (m) => (m === 'xp' ? 'XP' : 'conquistas')
 
 function Tex({ children, bloco = false }) {
@@ -45,7 +47,7 @@ function GraficoGanho({ res, tau }) {
   // Reta que sai de (-tau, 0) e tangencia g(t) no ótimo: inclinação = taxa ótima
   const tangente = [
     { t: -tau, tang: 0 },
-    { t: tFim, tang: Math.min(otimo.taxa_otima * (tFim + tau), yMax) },
+    { t: Math.min(tFim, yMax / otimo.taxa_otima - tau), tang: Math.min(otimo.taxa_otima * (tFim + tau), yMax) },
   ]
   // Tudo num array só, ordenado por t, para a caixa do mouse mostrar valores do mesmo instante
   const dados = [
@@ -63,7 +65,7 @@ function GraficoGanho({ res, tau }) {
         <Tooltip content={<CaixaGanho metrica={res.metrica} />} />
         <Legend verticalAlign="top" height={30} />
         <Line dataKey="g" name="modelo g(t)" stroke="#7c9cff" strokeWidth={2.5} dot={false} connectNulls isAnimationActive={false} />
-        <Line dataKey="tang" name="tangente a partir de (-τ, 0)" stroke="#ffb547" strokeDasharray="6 4" dot={false} connectNulls isAnimationActive={false} />
+        <Line dataKey="tang" name={`${otimo.na_fronteira ? "secante" : "tangente"} a partir de (-τ, 0)`} stroke="#ffb547" strokeDasharray="6 4" dot={false} connectNulls isAnimationActive={false} />
         <Scatter dataKey="xp" name={`dados reais (${unidade(res.metrica)})`} fill="#4ade80" isAnimationActive={false} />
         <ReferenceLine x={tEst} stroke="#ff5d8f" strokeDasharray="4 4" label={{ value: `t* = ${fmtH(tEst)}`, fill: '#ff5d8f', position: 'insideTopLeft' }} />
         <ReferenceLine x={0} stroke="#555c80" />
@@ -97,17 +99,17 @@ function Recomendacao({ res }) {
   return (
     <div className="card destaque">
       <div className="rotulo">Recomendação para {res.jogo.nome}</div>
-      <div className="grande">Troque de jogo depois de <b>{fmtH(o.t_recomendado)}</b></div>
+      <div className="grande">{o.na_fronteira ? 'Jogue todas as horas disponíveis: ' : 'Troque de jogo depois de '}<b>{fmtH(o.t_recomendado)}</b></div>
       <div className="linha-metricas">
         <div><span>{n(o.taxa_otima)}</span>{u} por hora no ótimo</div>
-        <div><span>{n(o.fracao_do_jogo * 100, 0)}%</span>do jogo concluído nesse ponto</div>
+        <div><span>{n(o.fracao_do_jogo * 100, 0)}%</span>do total de {u} do jogo nesse ponto</div>
         <div><span>{n(o.xp_no_otimo, res.metrica === 'xp' ? 0 : 1)}</span>{u} esperadas até esse ponto</div>
       </div>
       {o.na_fronteira && <div className="aviso">O ótimo teórico ({fmtH(o.t_critico)}) passa das horas disponíveis, então a melhor escolha fica na fronteira do domínio: jogar todas as horas que você tem.</div>}
       {!res.retorno_decrescente && (
         <div className="aviso forte">
-          Atenção: nos seus dados reais deste jogo a taxa não caiu com o tempo. A hipótese de retorno decrescente não se confirmou
-          (comum em jogos de história, onde as conquistas saem num ritmo constante). Use a recomendação com cautela.
+          Atenção: nos seus dados deste jogo, um ritmo constante de {u} explica o histórico melhor do que a curva de retorno decrescente.
+          A hipótese do modelo não se confirmou (comum em jogos de história, em que as conquistas saem num ritmo fixo). Use a recomendação com cautela.
         </div>
       )}
     </div>
@@ -118,7 +120,7 @@ function Validacao({ res, tau }) {
   const o = res.otimo
   const u = unidade(res.metrica)
   const fa = res.fora_da_amostra
-  const ganho = res.taxa_dados_no_otimo != null ? (res.taxa_dados_no_otimo / res.taxa_real_dados - 1) * 100 : null
+  const ganho = res.taxa_dados_no_otimo != null && res.taxa_real_dados > 0 ? (res.taxa_dados_no_otimo / res.taxa_real_dados - 1) * 100 : null
   return (
     <div className="card">
       <h3>Validação com os dados reais</h3>
@@ -127,14 +129,20 @@ function Validacao({ res, tau }) {
           <tr><td>Ajuste da curva (R²)</td><td>{n(res.r2)}</td></tr>
           <tr><td>Parâmetro r estimado</td><td>{n(res.r, 4)} por hora {res.erro_padrao_r != null && <small>(± {n(res.erro_padrao_r, 4)})</small>}</td></tr>
           <tr><td>Erro ao prever as últimas conquistas (ajuste só com as primeiras 60%)</td><td>{fa ? `${n(fa.erro_medio_pct, 1)}%` : 'poucos pontos'}</td></tr>
-          <tr><td>Tempo que o jogador realmente ficou</td><td>{fmtH(res.tempo_real)}</td></tr>
-          <tr><td>Taxa REAL que ele teve ao sair</td><td>{n(res.taxa_real_dados)} {u}/h</td></tr>
-          <tr><td>Taxa REAL que ele teria se saísse em t* = {fmtH(o.t_recomendado)}</td>
+          <tr><td>Tempo estimado até a última conquista</td><td>{fmtH(res.tempo_estimado ?? res.tempo_real)}</td></tr>
+          <tr><td>Tempo reportado pela plataforma</td><td>{res.jogo.tempo_reportado || 'não informado'}</td></tr>
+          <tr><td>Retorno decrescente: curva côncava × ritmo constante</td>
+            <td>{res.comparacao_linear?.concava_melhor
+              ? <b className="bom">côncava explica melhor ({n(res.comparacao_linear.reducao_sse * 100, 0)}% menos erro)</b>
+              : <b className="ruim">ritmo constante explica melhor</b>}</td></tr>
+          <tr><td>Ganho por hora em três janelas iguais do tempo jogado</td><td>{res.taxas_janelas?.map(v => n(v)).join(' → ')}</td></tr>
+          <tr><td>Taxa estimada até a última conquista</td><td>{n(res.taxa_real_dados)} {u}/h</td></tr>
+          <tr><td>Taxa retrospectiva estimada em t* = {fmtH(o.t_recomendado)}</td>
             <td>{res.taxa_dados_no_otimo != null ? <>{n(res.taxa_dados_no_otimo)} {u}/h <b className={ganho >= 0 ? 'bom' : 'ruim'}>({ganho >= 0 ? '+' : ''}{n(ganho, 1)}%)</b></> : 't* depois do tempo jogado'}</td></tr>
           <tr><td>Referência empírica: melhor taxa observada nos dados</td><td>{n(res.referencia_empirica.taxa)} {u}/h em {fmtH(res.referencia_empirica.t)}</td></tr>
         </tbody>
       </table>
-      <p className="nota">Taxas calculadas com custo de troca τ = {fmtH(tau)}. O tempo jogado é reconstruído pelos horários das conquistas (veja o README).</p>
+      <p className="nota">Taxas calculadas com custo de troca τ = {fmtH(tau)}. O tempo jogado é reconstruído pelos horários das conquistas (veja o README), por isso tempos e taxas são estimativas. A comparação com o ritmo constante usa o mesmo número de parâmetros nos dois modelos.</p>
     </div>
   )
 }
@@ -152,9 +160,13 @@ function Sensibilidade({ res }) {
         </tbody>
       </table>
       <p className="nota">
-        Derivada implícita: <Tex>{`\\dfrac{dt^*}{d\\tau} = \\dfrac{1}{e^{r t^*}-1} = ${n(res.otimo.sensibilidade_tau, 3)}`}</Tex>.
-        Cada hora a mais de custo de troca faz valer a pena ficar cerca de {fmtH(res.otimo.sensibilidade_tau)} a mais no jogo.
+        Derivada implícita: <Tex>{`\\dfrac{dt^*}{d\\tau} = \\dfrac{1}{e^{r t^*}-1} = ${nt(res.otimo.sensibilidade_tau, 3)}`}</Tex>.
+        Localmente, cada hora a mais de custo de troca faz valer a pena ficar cerca de {fmtH(res.otimo.sensibilidade_tau)} a mais no jogo.
       </p>
+      <h3 style={{ marginTop: 16 }}>Sensibilidade à reconstrução do tempo</h3>
+      <table><thead><tr><th>Pausa máx. (min)</th><th>Tempo estimado</th><th>t* recomendado</th></tr></thead><tbody>
+        {res.sensibilidade_cap?.map(s => <tr key={s.cap_sessao}><td>{s.cap_sessao}</td><td>{fmtH(s.tempo_estimado)}</td><td>{fmtH(s.t_otimo)}</td></tr>)}
+      </tbody></table>
     </div>
   )
 }
@@ -181,11 +193,11 @@ function ComoEscolhida({ res, tau, latex }) {
         </li>
         <li>
           <b>Solução fechada</b> com a função W de Lambert (ramo <Tex>{'W_{-1}'}</Tex>, o único que dá t &gt; 0):
-          <Tex bloco>{`t^* = ${latex.t_otimo} = ${n(o.t_critico, 4)}\\text{ h}`}</Tex>
+          <Tex bloco>{`t^* = ${latex.t_otimo} = ${nt(o.t_critico, 4)}\\text{ h}`}</Tex>
           Conferência numérica: <Tex>{`T'(t^*) = ${Math.abs(o.derivada_1) < 1e-12 ? '0' : o.derivada_1.toExponential(1).replace(/e([+-]\d+)/, ' \\times 10^{$1}')} \\approx 0`}</Tex>
         </li>
         <li>
-          <b>Segunda derivada</b>: no ponto crítico, <Tex>{`T''(t^*) = ${latex.d2T_no_otimo} = ${n(o.derivada_2, 4)} < 0`}</Tex>,
+          <b>Segunda derivada</b>: no ponto crítico, <Tex>{`T''(t^*) = ${latex.d2T_no_otimo} = ${nt(o.derivada_2, 4)} < 0`}</Tex>,
           pois g é côncava (<Tex>{`g''(t) = ${latex.d2g} < 0`}</Tex>). Logo t* é <b>máximo</b>. Como T cresce antes de t* e decresce depois, é máximo global em t &gt; 0.
         </li>
         <li>
@@ -195,7 +207,7 @@ function ComoEscolhida({ res, tau, latex }) {
         </li>
         <li>
           <b>Interpretação</b>: em {fmtH(o.t_recomendado)} o ganho marginal do jogo ({n(o.ganho_marginal)} {unidade(res.metrica)}/h) {o.na_fronteira ? 'ainda está acima da' : 'fica igual à'} sua taxa média ({n(o.taxa_otima)} {unidade(res.metrica)}/h).
-          {!o.na_fronteira && <> A partir daí cada hora extra rende menos que a média que você consegue trocando de jogo. Por isso compensa trocar nesse momento.</>}
+          {!o.na_fronteira && <> A partir daí cada hora extra rende menos que a média que você consegue trocando de jogo (supondo que os próximos jogos rendam parecido). Por isso compensa trocar nesse momento.</>}
         </li>
       </ol>
     </div>
@@ -206,6 +218,7 @@ function NovoJogo({ aoCriar, aoErro }) {
   const [nome, setNome] = useState('')
   const [xpTotal, setXpTotal] = useState('')
   const [total, setTotal] = useState('')
+  const [tempo, setTempo] = useState('')
   const [linhas, setLinhas] = useState('2026-11-20 21:00; 50\n2026-11-20 21:20; 40\n2026-11-20 22:05; 80')
   const enviar = async (e) => {
     e.preventDefault()
@@ -215,9 +228,10 @@ function NovoJogo({ aoCriar, aoErro }) {
         if (!d || x === undefined || isNaN(Number(x))) throw new Error(`Linha ${i + 1} fora do formato "AAAA-MM-DD HH:MM; XP"`)
         return { desbloqueado_em: d, xp: Number(x) }
       })
-      const r = await api.criarJogo({ nome, xp_total: Number(xpTotal), conquistas_total: total ? Number(total) : null, conquistas })
+      const r = await api.criarJogo({ nome, xp_total: Number(xpTotal), conquistas_total: total ? Number(total) : null, tempo_reportado: tempo.trim() || null, conquistas })
       aoCriar(r.id)
       setNome('')
+      setTempo('')
     } catch (err) {
       aoErro(err.message)
     }
@@ -230,6 +244,7 @@ function NovoJogo({ aoCriar, aoErro }) {
         <label>XP total do jogo<input type="number" min="1" value={xpTotal} onChange={(e) => setXpTotal(e.target.value)} required /></label>
         <label>Nº total de conquistas<input type="number" min="1" value={total} onChange={(e) => setTotal(e.target.value)} /></label>
       </div>
+      <label>Tempo jogado informado pela plataforma (opcional)<input placeholder="ex.: 5h 39m" value={tempo} onChange={(e) => setTempo(e.target.value)} /></label>
       <label>Conquistas obtidas (uma por linha: data e hora; XP)
         <textarea rows={6} value={linhas} onChange={(e) => setLinhas(e.target.value)} />
       </label>
@@ -289,9 +304,17 @@ export default function App() {
   }
 
   useEffect(() => {
-    recarregar()
+    let ativo = true
+    api.jogos()
+      .then((js) => {
+        if (!ativo) return
+        setJogos(js)
+        if (js.length) setSel(js.find((j) => j.nome.startsWith('ReStory'))?.id ?? js[0].id)
+      })
+      .catch((e) => setErro(e.message))
     api.modelo().then(setLatex).catch((e) => setErro(e.message))
-  }, []) // eslint-disable-line
+    return () => { ativo = false }
+  }, [])
 
   useEffect(() => {
     if (!sel) return
@@ -328,6 +351,7 @@ export default function App() {
   const alertaSuave = (m) => { setAviso(m); setTimeout(() => setAviso(''), 4000) }
 
   const apagar = async (id) => {
+    if (!window.confirm('Apagar este jogo e todas as suas conquistas e análises?')) return
     try { await api.apagarJogo(id); setSel(null); setRes(null); recarregar() } catch (e) { setErro(e.message) }
   }
 
@@ -392,11 +416,11 @@ export default function App() {
               {res && (
                 <>
                   <Recomendacao res={res} />
-                  <div className="card"><h3>Ganho acumulado g(t) e a tangente do ótimo</h3><GraficoGanho res={res} tau={Number(params.tau)} />
-                    <p className="nota">O ótimo é onde a reta que sai de (−τ, 0) encosta na curva: é a construção gráfica clássica do Teorema do Valor Marginal.</p></div>
+                  <div className="card"><h3>Ganho acumulado g(t) e {res.otimo.na_fronteira ? "secante na fronteira" : "tangente do ótimo"}</h3><GraficoGanho res={res} tau={res.parametros.tau} />
+                    <p className="nota">{res.otimo.na_fronteira ? "A secante liga (−τ, 0) ao ponto permitido H; o ganho marginal ainda supera a taxa média." : "No ótimo interior, a reta que sai de (−τ, 0) tangencia a curva."}</p></div>
                   <div className="card"><h3>Taxa média T(t): o ponto mais alto é o ótimo</h3><GraficoTaxa curva={res.curva} otimo={res.otimo} metrica={res.metrica} /></div>
-                  <div className="grade2"><Validacao res={res} tau={Number(params.tau)} /><Sensibilidade res={res} /></div>
-                  <ComoEscolhida res={res} tau={Number(params.tau)} latex={latex} />
+                  <div className="grade2"><Validacao res={res} tau={res.parametros.tau} /><Sensibilidade res={res} /></div>
+                  <ComoEscolhida res={res} tau={res.parametros.tau} latex={latex} />
                 </>
               )}
             </>

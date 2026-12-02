@@ -71,7 +71,7 @@ def importar_csv_pasta(pasta):
     n = 0
     with open(jogos_csv, encoding="utf-8") as f:
         for linha in csv.DictReader(f):
-            salvar_jogo(linha["jogo"], int(linha["xp_total"]), int(linha["conquistas_total"] or 0),
+            salvar_jogo(linha["jogo"], int(linha["xp_total"]), int(linha["conquistas_total"]) if linha.get("conquistas_total") else None,
                         linha.get("tempo_reportado") or None, conq.get(linha["jogo"], []))
             n += 1
     return n
@@ -141,7 +141,7 @@ def listar_analises(limite=50):
 def exportar_tudo():
     with conexao() as con:
         linhas = con.execute(
-            """SELECT j.nome AS jogo, j.xp_total, j.conquistas_total, c.desbloqueado_em, c.xp
+            """SELECT j.nome AS jogo, j.xp_total, j.conquistas_total, j.tempo_reportado, c.desbloqueado_em, c.xp
                FROM conquistas c JOIN jogos j ON j.id = c.jogo_id ORDER BY j.nome, c.desbloqueado_em"""
         ).fetchall()
         return [dict(l) for l in linhas]

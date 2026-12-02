@@ -50,7 +50,7 @@ for nome, d in conq.groupby("jogo"):
         res = dados.analisar(lista, float(G), TAU, None, CAP, metrica)
         cache[(nome, metrica)] = res
         o, fa = res["otimo"], res["fora_da_amostra"]
-        ganho = (res["taxa_dados_no_otimo"] / res["taxa_real_dados"] - 1) * 100 if res["taxa_dados_no_otimo"] else None
+        ganho = (res["taxa_dados_no_otimo"] / res["taxa_real_dados"] - 1) * 100 if res["taxa_dados_no_otimo"] is not None else None
         linhas.append({
             "jogo": nome, "metrica": metrica, "G": G, "r": round(res["r"], 4), "R2": round(res["r2"], 3),
             "erro_fora_amostra_pct": round(fa["erro_medio_pct"], 1) if fa else None,
@@ -58,9 +58,14 @@ for nome, d in conq.groupby("jogo"):
             "t_real_h": round(res["tempo_real"], 2),
             "taxa_otima_modelo": round(o["taxa_otima"], 3),
             "taxa_real_saida": round(res["taxa_real_dados"], 3),
-            "taxa_real_em_t_otimo": round(res["taxa_dados_no_otimo"], 3) if res["taxa_dados_no_otimo"] else None,
+            "taxa_real_em_t_otimo": round(res["taxa_dados_no_otimo"], 3) if res["taxa_dados_no_otimo"] is not None else None,
             "ganho_pct": round(ganho, 1) if ganho is not None else None,
             "retorno_decrescente": res["retorno_decrescente"],
+            "reducao_sse_vs_ritmo_constante": round(res["comparacao_linear"]["reducao_sse"], 3),
+            "queda_taxa_media": res["queda_taxa_media"],
+            "indicio_marginal_decrescente": res["indicio_marginal_decrescente"],
+            **{f"taxa_janela_{i+1}": round(v, 3) for i,v in enumerate(res["taxas_janelas"])},
+            **{f"t_otimo_cap_{v['cap_sessao']}": round(v["t_otimo"], 3) for v in res["sensibilidade_cap"]},
         })
 tab = pd.DataFrame(linhas)
 tab.to_csv(RAIZ / "experimentos" / "resultados.csv", index=False)
@@ -69,9 +74,14 @@ print(tab[tab.metrica == "conquistas"].drop(columns="metrica").to_string(index=F
 
 c = tab[tab.metrica == "conquistas"]
 dec = c[c.retorno_decrescente]
-print(f"\nR² médio conquistas: {c.R2.mean():.2f} | XP: {tab[tab.metrica == 'xp'].R2.mean():.2f}")
-print(f"Jogos com retorno decrescente confirmado: {len(dec)}/{len(c)}")
-print("Ganho mediano (%), só jogos com retorno decrescente e t* < t_real:", dec.ganho_pct.dropna().median())
+nao = c[~c.retorno_decrescente]
+x = tab[tab.metrica == "xp"]
+print(f"\nR² médio conquistas: {c.R2.mean():.2f} | XP: {x.R2.mean():.2f}")
+print(f"Curva côncava melhor que ritmo constante (conquistas): {len(dec)}/{len(c)} | (XP): {int(x.retorno_decrescente.sum())}/{len(x)}")
+print(f"Taxa média observada cai após o pico (critério fraco): {int(c.queda_taxa_media.sum())}/{len(c)}")
+print("Variação (%) ao sair em t*, jogos COM retorno decrescente:", sorted(dec.ganho_pct.dropna().tolist()),
+      "| mediana:", dec.ganho_pct.dropna().median())
+print("Variação (%) ao sair em t*, jogos SEM retorno decrescente:", sorted(nao.ganho_pct.dropna().tolist()))
 
 # ---------------------------------------------------------------- 3. figuras
 def fig_tangente(nome, arquivo):
@@ -85,7 +95,7 @@ def fig_tangente(nome, arquivo):
     ax.axvline(o["t_critico"], color="crimson", ls=":", label=f"t* = {o['t_critico']:.2f} h")
     ax.scatter([o["t_critico"]], [o["xp_no_otimo"]], color="crimson", zorder=4)
     ax.set_xlim(-TAU, cv.t.max()); ax.set_ylim(0, res["G"] * 1.05)
-    ax.set_xlabel("horas jogadas t"); ax.set_ylabel("conquistas acumuladas")
+    ax.set_xlabel("horas estimadas t"); ax.set_ylabel("conquistas acumuladas")
     ax.set_title(f"{nome}: construção gráfica do Teorema do Valor Marginal")
     ax.legend(loc="lower right"); fig.tight_layout(); fig.savefig(FIG / arquivo); plt.close(fig)
 
@@ -95,9 +105,9 @@ def fig_taxa(nome, arquivo):
     cv = pd.DataFrame(res["curva"]); o = res["otimo"]; pts = pd.DataFrame(res["pontos"])
     fig, ax = plt.subplots(figsize=(7, 3.6))
     ax.plot(cv.t, cv["T"], lw=2, color="tab:purple", label="T(t) do modelo")
-    ax.scatter(pts.t, pts.xp / (pts.t + TAU), s=12, color="tab:green", label="taxa real g/(t+τ)")
+    ax.scatter(pts.t, pts.xp / (pts.t + TAU), s=12, color="tab:green", label="taxa estimada g/(t+τ)")
     ax.scatter([o["t_critico"]], [o["taxa_otima"]], color="crimson", zorder=4, label="máximo (T' = 0, T'' < 0)")
-    ax.set_xlabel("horas jogadas t"); ax.set_ylabel("conquistas por hora"); ax.legend()
+    ax.set_xlabel("horas estimadas t"); ax.set_ylabel("conquistas por hora"); ax.legend()
     ax.set_title(f"{nome}: taxa média e ponto ótimo"); fig.tight_layout(); fig.savefig(FIG / arquivo); plt.close(fig)
 
 
@@ -106,7 +116,7 @@ def fig_xp_vs_conquistas(nome, arquivo):
     for ax, m, rot in zip(axs, ("conquistas", "xp"), ("nº de conquistas", "XP")):
         res = cache[(nome, m)]; cv = pd.DataFrame(res["curva"]); pts = pd.DataFrame(res["pontos"])
         ax.plot(cv.t, cv.g, lw=2, label="modelo"); ax.scatter(pts.t, pts.xp, s=12, color="tab:green", label="dados")
-        ax.set_title(f"Ganho em {rot} (R² = {res['r2']:.2f})"); ax.set_xlabel("horas jogadas t"); ax.legend()
+        ax.set_title(f"Ganho em {rot} (R² = {res['r2']:.2f})"); ax.set_xlabel("horas estimadas t"); ax.legend()
     fig.suptitle(f"{nome}: a hipótese de retorno decrescente depende da métrica"); fig.tight_layout()
     fig.savefig(FIG / arquivo); plt.close(fig)
 
@@ -126,10 +136,12 @@ def fig_validacao(arquivo):
     d = c.set_index("jogo")
     fig, ax = plt.subplots(figsize=(8, 3.8))
     x = np.arange(len(d)); w = 0.38
-    ax.bar(x - w / 2, d.taxa_real_saida, w, label="taxa real ao sair (o que ele fez)")
-    ax.bar(x + w / 2, d.taxa_real_em_t_otimo.fillna(0), w, label="taxa real se saísse em t*")
-    ax.set_xticks(x, [j.split(":")[0][:14] for j in d.index], rotation=35, ha="right")
-    ax.set_ylabel("conquistas por hora"); ax.legend(); ax.set_title("Validação com dados reais (τ = 30 min)")
+    ax.bar(x - w / 2, d.taxa_real_saida, w, label="taxa estimada ao sair até última conquista")
+    ax.bar(x + w / 2, d.taxa_real_em_t_otimo, w, label="taxa estimada se saísse em t*")
+    rotulos = [j.split(":")[0][:14] + ("" if d.loc[j, "retorno_decrescente"] else "*") for j in d.index]
+    ax.set_xticks(x, rotulos, rotation=35, ha="right")
+    ax.set_ylabel("conquistas por hora"); ax.legend()
+    ax.set_title("Validação com dados reais (τ = 30 min; * = ritmo constante explica melhor)")
     fig.tight_layout(); fig.savefig(FIG / arquivo); plt.close(fig)
 
 
